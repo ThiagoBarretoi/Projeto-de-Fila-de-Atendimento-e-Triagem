@@ -5,6 +5,7 @@ from datetime import datetime, date
 
 import streamlit as st
 
+from fila_prioridade import ordenar_por_prioridade
 
 # ============================================================
 # CONFIGURAÇÃO
@@ -18,10 +19,12 @@ st.set_page_config(
 
 BANCO = "hospital.db"
 
+# Como a fila é ordenada: "heapq", "heap_propria" ou "sort"
+METODO_FILA = "heapq"
+
 STATUS_AGUARDANDO = "AGUARDANDO TRIAGEM"
 STATUS_CLASSIFICADO = "CLASSIFICADO"
 STATUS_FINALIZADO = "FINALIZADO"
-
 
 # ============================================================
 # NÍVEIS DE RISCO
@@ -43,7 +46,6 @@ ICONES = {
     "VERDE": "🟢",
     "AZUL": "🔵",
 }
-
 
 # ============================================================
 # BANCO
@@ -128,14 +130,10 @@ def criar_tabelas():
                 FOREIGN KEY (atendimento_id) REFERENCES atendimentos(id)
             )
         """)
-
-        # Colunas novas da prioridade legal. Adicionadas desta forma
-        # para que um banco hospital.db já existente seja atualizado
-        # sem perder dados.
+       
         garantir_coluna(conn, "pacientes", "deficiencia", "INTEGER DEFAULT 0")
         garantir_coluna(conn, "pacientes", "tea", "INTEGER DEFAULT 0")
         garantir_coluna(conn, "atendimentos", "lactante_crianca_colo", "INTEGER DEFAULT 0")
-
 
 def garantir_coluna(conn, tabela, coluna, tipo):
 
@@ -146,7 +144,6 @@ def garantir_coluna(conn, tabela, coluna, tipo):
 
 
 criar_tabelas()
-
 
 # ============================================================
 # FUNÇÕES AUXILIARES
@@ -162,7 +159,6 @@ def calcular_idade(nascimento, hoje=None):
         - ((hoje.month, hoje.day) < (nascimento.month, nascimento.day))
     )
 
-
 def calcular_espera(chegada, agora=None):
 
     agora = agora or datetime.now()
@@ -174,7 +170,6 @@ def calcular_espera(chegada, agora=None):
 def limpar_cpf(cpf):
     """Mantém só os dígitos (remove ponto, traço, espaço etc.)."""
     return re.sub(r"\D", "", cpf or "")
-
 
 def cpf_valido(cpf):
     """Confere tamanho e dígitos verificadores do CPF."""
@@ -190,7 +185,6 @@ def cpf_valido(cpf):
 
     return True
 
-
 def formatar_cpf(cpf):
     return f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
 
@@ -198,20 +192,6 @@ def formatar_cpf(cpf):
 def hora(iso):
     return datetime.fromisoformat(iso).strftime("%H:%M")
 
-
-# ============================================================
-# PRIORIDADE LEGAL
-# Lei 10.048/2000, Estatuto da Pessoa Idosa (Lei 10.741/2003),
-# Lei 13.146/2015 (LBI) e Lei 12.764/2012 (TEA).
-#
-# Na urgência ela NÃO passa por cima da classificação de risco:
-# só desempata pacientes da MESMA cor.
-#
-# 2 = prioridade especial (80 anos ou mais)
-# 1 = prioridade legal (60+, PcD, TEA, gestante, lactante ou
-#     acompanhado de criança de colo)
-# 0 = nenhuma
-# ============================================================
 
 def prioridade_legal(nascimento, deficiencia=0, tea=0, gestante=0, lactante_colo=0):
     """Retorna (nível, lista de motivos)."""
@@ -246,13 +226,8 @@ def prioridade_legal(nascimento, deficiencia=0, tea=0, gestante=0, lactante_colo
 
     return nivel, motivos
 
-
 def texto_prioridade(motivos):
     return "♿ Prioridade legal: " + ", ".join(motivos) if motivos else ""
-
-
-# Mensagens que sobrevivem ao st.rerun()
-# (antes, o st.success era apagado pelo rerun e nunca aparecia)
 
 def avisar(mensagem, tipo="success"):
     st.session_state["aviso"] = (tipo, mensagem)
@@ -263,7 +238,6 @@ def mostrar_aviso():
     if aviso:
         tipo, mensagem = aviso
         getattr(st, tipo)(mensagem)
-
 
 # ============================================================
 # PACIENTES
@@ -276,7 +250,6 @@ def buscar_paciente(cpf):
             "SELECT * FROM pacientes WHERE cpf = ?",
             (cpf,),
         ).fetchone()
-
 
 def cadastrar_paciente(cpf, nome, nascimento, sexo, telefone, deficiencia=False, tea=False):
 
@@ -298,7 +271,6 @@ def cadastrar_paciente(cpf, nome, nascimento, sexo, telefone, deficiencia=False,
         ))
         return cursor.lastrowid
 
-
 def atualizar_condicoes(paciente_id, deficiencia, tea):
 
     with conectar() as conn:
@@ -306,7 +278,6 @@ def atualizar_condicoes(paciente_id, deficiencia, tea):
             "UPDATE pacientes SET deficiencia = ?, tea = ? WHERE id = ?",
             (int(deficiencia), int(tea), paciente_id),
         )
-
 
 # ============================================================
 # ATENDIMENTO
@@ -323,7 +294,6 @@ def atendimento_em_aberto(paciente_id):
             ORDER BY chegada DESC
             LIMIT 1
         """, (paciente_id, STATUS_FINALIZADO)).fetchone()
-
 
 def criar_atendimento(paciente_id, queixa, descricao, lactante_colo=False):
 
@@ -344,7 +314,6 @@ def criar_atendimento(paciente_id, queixa, descricao, lactante_colo=False):
         ))
         return cursor.lastrowid
 
-
 def buscar_atendimento(atendimento_id):
 
     with conectar() as conn:
@@ -354,7 +323,6 @@ def buscar_atendimento(atendimento_id):
             JOIN pacientes p ON p.id = a.paciente_id
             WHERE a.id = ?
         """, (atendimento_id,)).fetchone()
-
 
 def listar_aguardando_triagem():
 
@@ -368,7 +336,6 @@ def listar_aguardando_triagem():
             WHERE a.status = ?
             ORDER BY a.chegada
         """, (STATUS_AGUARDANDO,)).fetchall()
-
 
 # ============================================================
 # TRIAGEM
@@ -400,7 +367,6 @@ COLUNAS_TRIAGEM = [
     "criterios_protocolo",
     "profissional",
 ]
-
 
 def salvar_triagem(atendimento_id, dados):
     """Grava a triagem e muda o status numa única transação.
@@ -436,25 +402,12 @@ def salvar_triagem(atendimento_id, dados):
 
     return True
 
-
 # ============================================================
 # MOTOR DE PRIORIDADE
 # ============================================================
 
 def chave_prioridade(item):
-    """Python ordena do menor para o maior.
-
-    Ordem dos critérios:
-    1 - risco (menor número = mais grave)
-    2 - reavaliação prioritária (1 passa à frente de 0)
-    3 - prioridade legal (80+ > idoso/PcD/TEA/gestante/lactante > nenhuma)
-    4 - modificador institucional (maior passa à frente)
-    5 - chegada (quem chegou antes passa à frente)
-
-    O critério "tempo de espera" era redundante com a chegada
-    (quem chegou antes sempre espera mais), por isso foi unificado.
-    """
-
+    
     nivel = NIVEIS.get(item["classificacao"], len(NIVEIS))
     reavaliacao = item["reavaliacao_imediata"] or 0
     prioridade = item.get("prioridade_legal") or 0
@@ -468,18 +421,15 @@ def chave_prioridade(item):
         item["chegada"],
     )
 
-
 # ============================================================
 # FILA
 # ============================================================
 
 def buscar_fila():
     """Retorna apenas os pacientes JÁ classificados, ordenados por prioridade.
-
     Pacientes ainda não triados não entram na fila de prioridade:
     antes eles apareciam no fim, atrás até dos AZUIS, como se fossem
-    os menos graves — o que não é verdade (ainda não foram avaliados).
-    """
+    os menos graves."""
 
     with conectar() as conn:
         dados = conn.execute("""
@@ -520,10 +470,7 @@ def buscar_fila():
 
         lista.append(item)
 
-    lista.sort(key=chave_prioridade)
-
-    return lista
-
+    return ordenar_por_prioridade(lista, chave_prioridade, METODO_FILA)
 
 # ============================================================
 # FINALIZAR
@@ -539,7 +486,6 @@ def finalizar_atendimento(atendimento_id):
         """, (STATUS_FINALIZADO, atendimento_id, STATUS_CLASSIFICADO))
 
         return cursor.rowcount > 0
-
 
 # ============================================================
 # INTERFACE
@@ -753,10 +699,6 @@ elif menu == "Realizar triagem":
 
         por_id = {item["id"]: item for item in aguardando}
 
-        # As opções são os IDs (estáveis). Antes, o texto da opção
-        # incluía os minutos de espera, que mudavam a cada minuto:
-        # o Streamlit "perdia" a seleção e podia trocar o paciente
-        # no meio da triagem.
         atendimento_id = st.selectbox(
             "Paciente",
             options=list(por_id),
@@ -835,13 +777,6 @@ elif menu == "Realizar triagem":
                 max_value=10,
                 value=0,
             )
-
-            # =================================================
-            # SINAIS VITAIS
-            # Campo vazio = não aferido (gravado como NULL).
-            # Antes o padrão era 0, e "saturação 0" ficava
-            # registrado como se tivesse sido medido.
-            # =================================================
 
             st.markdown("### Sinais vitais")
             st.caption("Deixe em branco o que não foi aferido.")
@@ -1017,7 +952,6 @@ elif menu == "Realizar triagem":
                     )
 
                 st.rerun()
-
 
 # ============================================================
 # FILA
